@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>Snake Ultra Modern AI</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    
+    <link rel="manifest" href="manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#050505">
+
+    <style>
+        body { 
+            display: flex; flex-direction: column; justify-content: center; align-items: center; 
+            height: 100vh; margin: 0; background: #050505; color: white; 
+            font-family: 'Segoe UI', sans-serif; overflow: hidden; touch-action: manipulation; 
+        }
+        
+        .hud { 
+            margin-bottom: 10px; text-align: center; font-size: 14px; 
+            letter-spacing: 1px; line-height: 1.6;
+        }
+        #lvl { color: #ff0077; font-weight: bold; }
+        #hi { color: #ffcc00; font-weight: bold; }
+        
+        canvas { 
+            border: 3px solid #00f2ff; border-radius: 10px; 
+            box-shadow: 0 0 25px rgba(0, 242, 255, 0.3); 
+            background: #000; width: 320px; height: 320px; 
+        }
+
+        /* Virtual D-Pad */
+        .controls { 
+            display: grid; grid-template-columns: repeat(3, 65px); 
+            grid-template-rows: repeat(2, 65px); gap: 12px; margin-top: 20px; 
+        }
+        .btn { 
+            width: 65px; height: 65px; background: rgba(255, 255, 255, 0.05); 
+            border: 2px solid #00f2ff; border-radius: 15px; 
+            display: flex; justify-content: center; align-items: center; 
+            font-size: 24px; color: #00f2ff; -webkit-tap-highlight-color: transparent; 
+            cursor: pointer;
+        }
+        .btn:active { background: #00f2ff; color: black; box-shadow: 0 0 15px #00f2ff; }
+        .up { grid-column: 2; }
+        .left { grid-column: 1; }
+        .down { grid-column: 2; }
+        .right { grid-column: 3; }
+    </style>
+</head>
+<body>
+
+    <div class="hud">
+        SCORE: <span id="scoreVal">0</span> | LEVEL: <span id="lvl">1</span><br>
+        🏆 BEST: <span id="hi">0</span>
+    </div>
+
+    <canvas id="snakeGame" width="400" height="400"></canvas>
+
+    <div class="controls">
+        <div class="btn up" onclick="changeDir('UP')">▲</div>
+        <div class="btn left" onclick="changeDir('LEFT')">◀</div>
+        <div class="btn down" onclick="changeDir('DOWN')">▼</div>
+        <div class="btn right" onclick="changeDir('RIGHT')">▶</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("snakeGame");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("scoreVal");
+        const lvlEl = document.getElementById("lvl");
+        const hiEl = document.getElementById("hi");
+
+        // Konfigurasi Game
+        let box = 20;
+        let snake = [{x: 10 * box, y: 10 * box}];
+        let food = { x: 5 * box, y: 5 * box };
+        let obstacles = [];
+        let score = 0;
+        let level = 1;
+        let d = "RIGHT";
+        let gameSpeed = 120;
+        let hue = 180;
+
+        // Audio System
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            if (type === 'eat') {
+                osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+                gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+            }
+        }
+
+        // High Score
+        let highScore = localStorage.getItem("snakeHighScore") || 0;
+        hiEl.innerHTML = highScore;
+
+        function changeDir(dir) {
+            if(dir == "LEFT" && d != "RIGHT") d = "LEFT";
+            if(dir == "UP" && d != "DOWN") d = "UP";
+            if(dir == "RIGHT" && d != "LEFT") d = "RIGHT";
+            if(dir == "DOWN" && d != "UP") d = "DOWN";
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function generateObstacles() {
+            obstacles = [];
+            let count = level > 1 ? level * 2 : 0;
+            for(let i = 0; i < count; i++) {
+                obstacles.push({
+                    x: Math.floor(Math.random() * 19 + 1) * box,
+                    y: Math.floor(Math.random() * 19 + 1) * box
+                });
+            }
+        }
+
+        function collision(head, array) {
+            for(let i = 0; i < array.length; i++) {
+                if(head.x == array[i].x && head.y == array[i].y) return true;
+            }
+            return false;
+        }
+
+        function draw() {
+            // Boss Visual Effect
+            ctx.fillStyle = (level % 5 === 0) ? "rgba(30, 0, 0, 0.4)" : "rgba(0, 0, 0, 0.4)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            canvas.style.borderColor = (level % 5 === 0) ? "#ff0000" : "#00f2ff";
+
+            // Draw Obstacles
+            ctx.fillStyle = "#555";
+            obstacles.forEach(obs => {
+                ctx.fillRect(obs.x, obs.y, box, box);
+                ctx.strokeStyle = "#888";
+                ctx.strokeRect(obs.x, obs.y, box, box);
+            });
+
+            // Draw Snake (Rainbow Skin)
+            for(let i = 0; i < snake.length; i++) {
+                ctx.fillStyle = `hsl(${(hue + i*15) % 360}, 100%, 50%)`;
+                ctx.shadowBlur = (i == 0) ? 15 : 5;
+                ctx.shadowColor = ctx.fillStyle;
+                ctx.fillRect(snake[i].x, snake[i].y, box-2, box-2);
+                ctx.shadowBlur = 0;
+            }
+            hue += 3;
+
+            // Draw Food
+            ctx.fillStyle = "#fff";
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = "#fff";
+            ctx.fillRect(food.x, food.y, box, box);
+            ctx.shadowBlur = 0;
+
+            let snakeX = snake[0].x;
+            let snakeY = snake[0].y;
+
+            if(d == "LEFT") snakeX -= box;
+            if(d == "UP") snakeY -= box;
+            if(d == "RIGHT") snakeX += box;
+            if(d == "DOWN") snakeY += box;
+
+            // Teleport Logic
+            if (snakeX < 0) snakeX = canvas.width - box;
+            else if (snakeX >= canvas.width) snakeX = 0;
+            if (snakeY < 0) snakeY = canvas.height - box;
+            else if (snakeY >= canvas.height) snakeY = 0;
+
+            // Eat Logic
+            if(snakeX == food.x && snakeY == food.y) {
+                playSound('eat');
+                score++;
+                scoreEl.innerHTML = score;
+                if(score > highScore) {
+                    highScore = score;
+                    localStorage.setItem("snakeHighScore", highScore);
+                    hiEl.innerHTML = highScore;
+                }
+
+                food = { 
+                    x: Math.floor(Math.random() * 19 + 1) * box, 
+                    y: Math.floor(Math.random() * 19 + 1) * box 
+                };
+
+                if(score % 5 == 0) {
+                    level++;
+                    lvlEl.innerHTML = level;
+                    gameSpeed = Math.max(60, gameSpeed - 10);
+                    generateObstacles();
+                    resetGameInterval();
+                }
+            } else {
+                snake.pop();
+            }
+
+            let newHead = { x: snakeX, y: snakeY };
+
+            // Game Over Logic
+            if(collision(newHead, snake) || collision(newHead, obstacles)) {
+                playSound('die');
+                clearInterval(game);
+                setTimeout(() => {
+                    alert("GAME OVER! Score: " + score);
+                    location.reload();
+                }, 500);
+                return;
+            }
+
+            snake.unshift(newHead);
+        }
+
+        let game;
+        function resetGameInterval() {
+            clearInterval(game);
+            game = setInterval(draw, gameSpeed);
+        }
+
+        // Pendaftaran Service Worker (Offline Mode)
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            });
+        }
+        
+        resetGameInterval();
+    </script>
+</body>
+</html>
